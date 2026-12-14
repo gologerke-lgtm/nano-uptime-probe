@@ -1,0 +1,16 @@
+{
+  "name": "nano-uptime-probe",
+  "version": "1.0.0",
+  "description": "Zero-dependency synthetic HTTP uptime, TLS expiry, and SLA probe monitor",
+  "main": "src/prober.js",
+  "bin": {
+    "nano-uptime": "./bin/cli.js"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}
