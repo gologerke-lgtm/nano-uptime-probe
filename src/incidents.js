@@ -1,4 +1,6 @@
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 
 class IncidentTracker {
   constructor(options = {}) {
@@ -7,10 +9,53 @@ class IncidentTracker {
     this.webhookTimeoutMs = Number(options.webhookTimeoutMs || 4000);
     this.warnDays = Number(options.warnDays ?? 14);
     this.maxIncidents = Number(options.maxIncidents || 100);
+    this.storageFile = options.storageFile ? path.resolve(options.storageFile) : null;
     this.incidents = [];
     this.openOutages = new Map();
     this.openTlsAlerts = new Map();
     this.deliveries = [];
+
+    if (this.storageFile) {
+      this._loadFromDisk();
+    }
+  }
+
+  _loadFromDisk() {
+    if (!fs.existsSync(this.storageFile)) return;
+    const raw = fs.readFileSync(this.storageFile, "utf8");
+    const byId = new Map();
+
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const entry = JSON.parse(trimmed);
+        if (entry && entry.incident && entry.incident.id) {
+          byId.set(entry.incident.id, entry.incident);
+        }
+      } catch {
+        // Skip malformed NDJSON lines
+      }
+    }
+
+    const hydrated = [...byId.values()].reverse().slice(0, this.maxIncidents);
+    this.incidents = hydrated;
+
+    for (const inc of hydrated) {
+      if (inc.status === "OPEN") {
+        if (inc.type === "OUTAGE") {
+          this.openOutages.set(inc.url, inc);
+        } else if (inc.type === "SSL_EXPIRING" || inc.type === "SSL_EXPIRED") {
+          this.openTlsAlerts.set(inc.url, inc);
+        }
+      }
+    }
+  }
+
+  _persist(event, incident) {
+    if (!this.storageFile) return;
+    fs.mkdirSync(path.dirname(this.storageFile), { recursive: true });
+    fs.appendFileSync(this.storageFile, `${JSON.stringify({ event, incident })}\n`, "utf8");
   }
 
   _record(incident) {
@@ -83,6 +128,7 @@ class IncidentTracker {
         };
         this.openOutages.set(target.url, incident);
         this._record(incident);
+        this._persist("INCIDENT_OPENED", incident);
         events.push({ event: "INCIDENT_OPENED", incident });
         await this._dispatch("INCIDENT_OPENED", incident);
       } else if (target.status === "UP" && existingOutage) {
@@ -90,6 +136,7 @@ class IncidentTracker {
         existingOutage.resolvedAt = now;
         existingOutage.durationMs = Math.max(0, Date.parse(now) - Date.parse(existingOutage.startedAt));
         this.openOutages.delete(target.url);
+        this._persist("INCIDENT_RESOLVED", existingOutage);
         events.push({ event: "INCIDENT_RESOLVED", incident: existingOutage });
         await this._dispatch("INCIDENT_RESOLVED", existingOutage);
       }
@@ -110,6 +157,7 @@ class IncidentTracker {
           };
           this.openTlsAlerts.set(target.url, tlsIncident);
           this._record(tlsIncident);
+          this._persist(tlsType, tlsIncident);
           events.push({ event: tlsType, incident: tlsIncident });
           await this._dispatch(tlsType, tlsIncident);
         } else if (target.certExpiryDays >= this.warnDays && existingTls) {
@@ -117,6 +165,7 @@ class IncidentTracker {
           existingTls.resolvedAt = now;
           existingTls.durationMs = Math.max(0, Date.parse(now) - Date.parse(existingTls.startedAt));
           this.openTlsAlerts.delete(target.url);
+          this._persist("SSL_RENEWED", existingTls);
           events.push({ event: "SSL_RENEWED", incident: existingTls });
           await this._dispatch("SSL_RENEWED", existingTls);
         }
@@ -131,6 +180,7 @@ class IncidentTracker {
       openCount: this.openOutages.size + this.openTlsAlerts.size,
       totalCount: this.incidents.length,
       webhookConfigured: Boolean(this.webhookUrl),
+      storageFile: this.storageFile,
       incidents: this.incidents,
       deliveries: this.deliveries
     };

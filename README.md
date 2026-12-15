@@ -26,8 +26,8 @@ Zero-dependency Node.js HTTP/HTTPS uptime prober, SLA latency percentile tracker
 # Start server + live status page on http://127.0.0.1:4000
 node bin/cli.js --targets https://example.com,https://github.com --port 4000
 
-# Enable webhook alerts on incident open/resolve and TLS expiry
-node bin/cli.js --targets https://example.com --webhook https://example.com --warn-days 14
+# Enable webhook alerts and persistent NDJSON incident storage
+node bin/cli.js --targets https://example.com --webhook https://example.com --incidents-file ./data/incidents.ndjson --warn-days 14
 
 # Run a single probe sweep and exit
 node bin/cli.js --targets https://example.com --once

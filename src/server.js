@@ -10,6 +10,7 @@ function createUptimeServer(options = {}) {
     webhookUrl: options.webhookUrl || null,
     webhookHeaders: options.webhookHeaders || {},
     webhookTimeoutMs: options.webhookTimeoutMs,
+    storageFile: options.storageFile || null,
     warnDays
   });
 

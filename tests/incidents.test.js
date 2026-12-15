@@ -76,3 +76,56 @@ test("IncidentTracker records OUTAGE and RECOVERY transitions and fires HTTP web
     webhookServer.close();
   }
 });
+
+test("IncidentTracker persists incidents to NDJSON and restores open/resolved state across restarts", async () => {
+  const os = require("node:os");
+  const path = require("node:path");
+  const fs = require("node:fs");
+  const { IncidentTracker } = require("../src/server");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-incidents-"));
+  const storageFile = path.join(tmpDir, "incidents.ndjson");
+
+  try {
+    // Session 1: Open outage for target A and target B, then resolve target A
+    const tracker1 = new IncidentTracker({ storageFile });
+    await tracker1.evaluate({
+      timestamp: "2026-12-15T10:00:00.000Z",
+      targets: [
+        { url: "https://alpha.local", status: "DOWN", lastError: "TIMEOUT" },
+        { url: "https://beta.local", status: "DOWN", lastStatus: 502 }
+      ]
+    });
+    await tracker1.evaluate({
+      timestamp: "2026-12-15T10:02:00.000Z",
+      targets: [
+        { url: "https://alpha.local", status: "UP", lastStatus: 200 },
+        { url: "https://beta.local", status: "DOWN", lastStatus: 502 }
+      ]
+    });
+
+    // Session 2: Simulate process restart with same NDJSON file
+    const tracker2 = new IncidentTracker({ storageFile });
+    const summary = tracker2.getSummary();
+    assert.equal(summary.totalCount, 2);
+    assert.equal(summary.openCount, 1);
+
+    const openIncident = summary.incidents.find((i) => i.url === "https://beta.local");
+    const resolvedIncident = summary.incidents.find((i) => i.url === "https://alpha.local");
+    assert.equal(openIncident.status, "OPEN");
+    assert.equal(resolvedIncident.status, "RESOLVED");
+    assert.equal(resolvedIncident.durationMs, 120000);
+
+    // Session 2 recovery resolves the carried-over open outage without duplicating it
+    await tracker2.evaluate({
+      timestamp: "2026-12-15T10:05:00.000Z",
+      targets: [
+        { url: "https://beta.local", status: "UP", lastStatus: 200 }
+      ]
+    });
+    assert.equal(tracker2.getSummary().openCount, 0);
+    assert.equal(tracker2.getSummary().totalCount, 2);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
