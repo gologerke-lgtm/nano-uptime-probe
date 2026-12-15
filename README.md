@@ -4,10 +4,11 @@ Zero-dependency Node.js HTTP/HTTPS uptime prober, SLA latency percentile tracker
 
 ## Features
 
-- **Zero external dependencies**: Built strictly on `node:http`, `node:https`, `node:tls`, `node:net`, `node:crypto`, and `node:util`.
+- **Zero external dependencies**: Built strictly on `node:http`, `node:https`, `node:tls`, `node:net`, `node:crypto`, `node:fs`, and `node:util`.
+- **Per-Target Custom Requests & JSON Config (`--config`)**: Configure per-target `name`, `method`, `headers` (e.g., `Authorization`), `timeoutMs`, and `expectStatus` via JSON config or programmatic options.
 - **SLA & Latency Percentiles**: Tracks uptime percentage, consecutive failure thresholds (`UP`, `DEGRADED`, `DOWN`), and `last` / `p50` / `p95` response times.
 - **TLS/SSL Certificate & Chain Inspector**: Inspects full peer certificate chains, ciphers, protocol versions, and flags `SSL_EXPIRING` (< 14 days) or `SSL_EXPIRED`.
-- **Webhook Alerting & Incident Timeline**: Tracks `OUTAGE` and `SSL_EXPIRING`/`SSL_EXPIRED` state transitions, records resolution durations, and dispatches JSON POST webhooks (`INCIDENT_OPENED`, `INCIDENT_RESOLVED`, `SSL_EXPIRING`, `SSL_RENEWED`).
+- **Webhook Alerting & Persistent NDJSON Incident Timeline**: Tracks `OUTAGE` and `SSL_EXPIRING`/`SSL_EXPIRED` state transitions, persists incidents to NDJSON (`--incidents-file`), restores open state across restarts, and dispatches JSON POST webhooks.
 - **Live HTML Status Page (`GET /`)**: Built-in dark-mode status dashboard with auto-refresh, incident timeline, one-click `Run Probe Now` (`POST /check`), and inline `Inspect TLS` (`GET /tls?url=...`).
 
 ## HTTP Endpoints
@@ -26,6 +27,9 @@ Zero-dependency Node.js HTTP/HTTPS uptime prober, SLA latency percentile tracker
 # Start server + live status page on http://127.0.0.1:4000
 node bin/cli.js --targets https://example.com,https://github.com --port 4000
 
+# Run with a JSON config file supporting per-target headers, methods, and timeouts
+node bin/cli.js --config ./probe.config.json
+
 # Enable webhook alerts and persistent NDJSON incident storage
 node bin/cli.js --targets https://example.com --webhook https://example.com --incidents-file ./data/incidents.ndjson --warn-days 14
 
@@ -34,4 +38,5 @@ node bin/cli.js --targets https://example.com --once
 
 # Run unit and integration tests
 npm test
+
 

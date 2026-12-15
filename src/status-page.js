@@ -34,7 +34,7 @@ function renderStatusHtml(report, incidentSummary = null) {
           : "color:#94a3b8";
 
       return `<tr>
-        <td><strong>${escapeHtml(t.url)}</strong><div class="sub">${escapeHtml(t.lastError || (t.lastStatus ? "HTTP " + t.lastStatus : "Pending"))}</div></td>
+        <td><strong>${escapeHtml(t.name ? `${t.name} (${t.url})` : t.url)}</strong><div class="sub">${escapeHtml(t.lastError || (t.lastStatus ? "HTTP " + t.lastStatus : "Pending"))}</div></td>
         <td><span class="badge" style="background:${badgeBg}">${escapeHtml(t.status)}</span></td>
         <td>${escapeHtml(t.uptimePercent)}% <span class="sub">(${escapeHtml(t.totalChecks)} checks)</span></td>
         <td>${escapeHtml(t.latencyMs.last)}ms <span class="sub">(p50: ${escapeHtml(t.latencyMs.p50)}ms / p95: ${escapeHtml(t.latencyMs.p95)}ms)</span></td>

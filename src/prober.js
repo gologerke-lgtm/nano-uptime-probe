@@ -1,11 +1,10 @@
 const tls = require("node:tls");
-const { URL } = require("node:url");
-const { performance } = require("node:perf_hooks");
 
-function percentile(sorted, p) {
-  if (!sorted.length) return 0;
-  const idx = Math.min(Math.ceil((p / 100) * sorted.length) - 1, sorted.length - 1);
-  return Number(sorted[Math.max(0, idx)].toFixed(2));
+function percentile(values, p) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.ceil((p / 100) * sorted.length) - 1;
+  return Number(sorted[Math.max(0, Math.min(idx, sorted.length - 1))].toFixed(2));
 }
 
 function checkTlsExpiry(hostname, port = 443, timeoutMs = 3000) {
@@ -16,10 +15,8 @@ function checkTlsExpiry(hostname, port = 443, timeoutMs = 3000) {
         const cert = socket.getPeerCertificate();
         socket.end();
         if (!cert || !cert.valid_to) return resolve(null);
-        const expiryMs = Date.parse(cert.valid_to);
-        if (Number.isNaN(expiryMs)) return resolve(null);
-        const daysRemaining = Math.floor((expiryMs - Date.now()) / 86_400_000);
-        resolve(daysRemaining);
+        const days = Math.floor((Date.parse(cert.valid_to) - Date.now()) / 86_400_000);
+        resolve(Number.isFinite(days) ? days : null);
       }
     );
     socket.setTimeout(timeoutMs, () => {
@@ -32,20 +29,29 @@ function checkTlsExpiry(hostname, port = 443, timeoutMs = 3000) {
 
 class UptimeProber {
   constructor(options = {}) {
-    this.targets = (options.targets || []).map((t) =>
-      typeof t === "string" ? { url: t } : t
-    );
     this.intervalMs = Number(options.intervalMs || 5000);
     this.timeoutMs = Number(options.timeoutMs || 3000);
     this.failThreshold = Number(options.failThreshold || 2);
     this.maxSamples = Number(options.maxSamples || 100);
     this.timer = null;
     this.onReport = typeof options.onReport === "function" ? options.onReport : null;
-    this.state = new Map();
 
+    this.targets = (options.targets || []).map((t) => {
+      const obj = typeof t === "string" ? { url: t } : { ...t };
+      return {
+        ...obj,
+        name: obj.name || null,
+        method: (obj.method || "GET").toUpperCase(),
+        headers: obj.headers && typeof obj.headers === "object" ? { ...obj.headers } : {},
+        timeoutMs: obj.timeoutMs != null ? Number(obj.timeoutMs) : this.timeoutMs,
+      };
+    });
+
+    this.state = new Map();
     for (const target of this.targets) {
       this.state.set(target.url, {
         url: target.url,
+        name: target.name,
         expectStatus: target.expectStatus || null,
         totalChecks: 0,
         successfulChecks: 0,
@@ -69,7 +75,9 @@ class UptimeProber {
 
         try {
           const res = await fetch(target.url, {
-            signal: AbortSignal.timeout(this.timeoutMs),
+            method: target.method,
+            headers: target.headers,
+            signal: AbortSignal.timeout(target.timeoutMs),
           });
           const latencyMs = Number((performance.now() - t0).toFixed(2));
           const ok = target.expectStatus
@@ -86,7 +94,7 @@ class UptimeProber {
             entry.certExpiryDays = await checkTlsExpiry(
               parsed.hostname,
               Number(parsed.port || 443),
-              this.timeoutMs
+              target.timeoutMs
             );
           }
 
@@ -130,46 +138,52 @@ class UptimeProber {
   }
 
   stop() {
-    if (!this.timer) return;
-    clearInterval(this.timer);
-    this.timer = null;
+    if (this.timer) {
+      clearInterval(this.timer);
+      this.timer = null;
+    }
   }
 
   getReport() {
-    const targets = [...this.state.values()].map((e) => {
-      const sorted = [...e.latencies].sort((a, b) => a - b);
+    const targets = [...this.state.values()].map((entry) => {
       const uptimePercent =
-        e.totalChecks > 0
-          ? Number(((e.successfulChecks / e.totalChecks) * 100).toFixed(2))
-          : 100;
+        entry.totalChecks === 0
+          ? 100
+          : Number(((entry.successfulChecks / entry.totalChecks) * 100).toFixed(2));
+      const lastLatency = entry.latencies.length
+        ? entry.latencies[entry.latencies.length - 1]
+        : 0;
+
       return {
-        url: e.url,
-        status: e.status,
+        url: entry.url,
+        ...(entry.name ? { name: entry.name } : {}),
+        status: entry.status,
         uptimePercent,
-        totalChecks: e.totalChecks,
-        consecutiveFailures: e.consecutiveFailures,
-        lastStatus: e.lastStatus,
-        lastError: e.lastError,
-        lastCheckedAt: e.lastCheckedAt,
-        certExpiryDays: e.certExpiryDays,
+        totalChecks: entry.totalChecks,
+        consecutiveFailures: entry.consecutiveFailures,
+        lastStatus: entry.lastStatus,
+        lastError: entry.lastError,
+        lastCheckedAt: entry.lastCheckedAt,
+        certExpiryDays: entry.certExpiryDays,
         latencyMs: {
-          last: e.latencies.length ? e.latencies[e.latencies.length - 1] : 0,
-          p50: percentile(sorted, 50),
-          p95: percentile(sorted, 95),
+          last: lastLatency,
+          p50: percentile(entry.latencies, 50),
+          p95: percentile(entry.latencies, 95),
         },
       };
     });
 
     const anyDown = targets.some((t) => t.status === "DOWN");
     const anyDegraded = targets.some((t) => t.status === "DEGRADED");
+    const overallStatus = anyDown ? "DOWN" : anyDegraded ? "DEGRADED" : "UP";
 
     return {
       timestamp: new Date().toISOString(),
-      overallStatus: anyDown ? "DOWN" : anyDegraded ? "DEGRADED" : "UP",
+      overallStatus,
       failThreshold: this.failThreshold,
       targets,
     };
   }
 }
 
-module.exports = { UptimeProber, checkTlsExpiry };
+module.exports = { UptimeProber, percentile, checkTlsExpiry };
