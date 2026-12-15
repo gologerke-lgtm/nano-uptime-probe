@@ -8,6 +8,8 @@ const { values } = parseArgs({
     targets: { type: "string", short: "t", default: "" },
     interval: { type: "string", short: "i", default: "5000" },
     "fail-threshold": { type: "string", short: "f", default: "2" },
+    webhook: { type: "string", short: "w", default: "" },
+    "warn-days": { type: "string", default: "14" },
     once: { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -17,10 +19,12 @@ if (values.help) {
   console.log(`Usage: nano-uptime [options]
 
 Options:
-  -p, --port <number>            HTTP SLA server port (default: 4000)
+  -p, --port <number>            HTTP server port (default: 4000)
   -t, --targets <urls>           Comma-separated HTTP/HTTPS URLs to monitor
   -i, --interval <ms>            Probe interval in ms (default: 5000)
   -f, --fail-threshold <count>   Consecutive failures before DOWN (default: 2)
+  -w, --webhook <url>            Optional HTTP/HTTPS webhook URL for incident alerts
+      --warn-days <days>         TLS certificate expiry alert threshold in days (default: 14)
       --once                     Run a single probe sweep, print JSON, and exit
   -h, --help                     Show this help message`);
   process.exit(0);
@@ -40,6 +44,8 @@ const { prober, server } = createUptimeServer({
   targets,
   intervalMs: Number(values.interval),
   failThreshold: Number(values["fail-threshold"]),
+  webhookUrl: values.webhook.trim() || null,
+  warnDays: Number(values["warn-days"]),
 });
 
 if (values.once) {
@@ -51,6 +57,6 @@ if (values.once) {
   const port = Number(values.port);
   prober.start();
   server.listen(port, () => {
-    console.log(`nano-uptime-probe listening on http://127.0.0.1:${port}/sla (targets: ${targets.length})`);
+    console.log(`nano-uptime-probe listening on http://127.0.0.1:${port} (targets: ${targets.length})`);
   });
 }

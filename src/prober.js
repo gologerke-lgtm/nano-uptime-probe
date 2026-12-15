@@ -40,6 +40,7 @@ class UptimeProber {
     this.failThreshold = Number(options.failThreshold || 2);
     this.maxSamples = Number(options.maxSamples || 100);
     this.timer = null;
+    this.onReport = typeof options.onReport === "function" ? options.onReport : null;
     this.state = new Map();
 
     for (const target of this.targets) {
@@ -114,7 +115,11 @@ class UptimeProber {
         }
       })
     );
-    return this.getReport();
+    const report = this.getReport();
+    if (this.onReport) {
+      await this.onReport(report);
+    }
+    return report;
   }
 
   start() {

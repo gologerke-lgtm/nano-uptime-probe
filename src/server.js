@@ -2,10 +2,25 @@ const http = require("node:http");
 const { UptimeProber } = require("./prober");
 const { inspectTlsChain } = require("./tls-inspector");
 const { renderStatusHtml } = require("./status-page");
+const { IncidentTracker } = require("./incidents");
 
 function createUptimeServer(options = {}) {
-  const prober = new UptimeProber(options);
   const warnDays = options.warnDays ?? 14;
+  const incidentTracker = new IncidentTracker({
+    webhookUrl: options.webhookUrl || null,
+    webhookHeaders: options.webhookHeaders || {},
+    webhookTimeoutMs: options.webhookTimeoutMs,
+    warnDays
+  });
+
+  const userOnReport = typeof options.onReport === "function" ? options.onReport : null;
+  const prober = new UptimeProber({
+    ...options,
+    onReport: async (report) => {
+      await incidentTracker.evaluate(report);
+      if (userOnReport) await userOnReport(report);
+    }
+  });
 
   const server = http.createServer(async (req, res) => {
     const parsedUrl = new URL(req.url, "http://localhost");
@@ -21,7 +36,7 @@ function createUptimeServer(options = {}) {
         res.end(JSON.stringify(report, null, 2));
       } else {
         res.writeHead(statusCode, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderStatusHtml(report));
+        res.end(renderStatusHtml(report, incidentTracker.getSummary()));
       }
       return;
     }
@@ -31,6 +46,12 @@ function createUptimeServer(options = {}) {
       const statusCode = report.overallStatus === "DOWN" ? 503 : 200;
       res.writeHead(statusCode, { "Content-Type": "application/json" });
       res.end(JSON.stringify(report, null, 2));
+      return;
+    }
+
+    if (pathname === "/incidents" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(incidentTracker.getSummary(), null, 2));
       return;
     }
 
@@ -63,7 +84,13 @@ function createUptimeServer(options = {}) {
     res.end(JSON.stringify({ error: "Not Found" }));
   });
 
-  return { prober, server };
+  return { prober, server, incidentTracker };
 }
 
-module.exports = { createUptimeServer, UptimeProber, inspectTlsChain, renderStatusHtml };
+module.exports = {
+  createUptimeServer,
+  UptimeProber,
+  inspectTlsChain,
+  renderStatusHtml,
+  IncidentTracker
+};
