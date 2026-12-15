@@ -1,11 +1,32 @@
 const http = require("node:http");
 const { UptimeProber } = require("./prober");
+const { inspectTlsChain } = require("./tls-inspector");
+const { renderStatusHtml } = require("./status-page");
 
 function createUptimeServer(options = {}) {
   const prober = new UptimeProber(options);
+  const warnDays = options.warnDays ?? 14;
 
   const server = http.createServer(async (req, res) => {
-    if (req.url === "/sla" || req.url === "/") {
+    const parsedUrl = new URL(req.url, "http://localhost");
+    const pathname = parsedUrl.pathname;
+
+    if (pathname === "/" && req.method === "GET") {
+      const accept = req.headers.accept || "";
+      const report = prober.getReport();
+      const statusCode = report.overallStatus === "DOWN" ? 503 : 200;
+
+      if (accept.includes("application/json")) {
+        res.writeHead(statusCode, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(report, null, 2));
+      } else {
+        res.writeHead(statusCode, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(renderStatusHtml(report));
+      }
+      return;
+    }
+
+    if (pathname === "/sla" && req.method === "GET") {
       const report = prober.getReport();
       const statusCode = report.overallStatus === "DOWN" ? 503 : 200;
       res.writeHead(statusCode, { "Content-Type": "application/json" });
@@ -13,7 +34,25 @@ function createUptimeServer(options = {}) {
       return;
     }
 
-    if (req.url === "/check" && req.method === "POST") {
+    if (pathname === "/tls" && req.method === "GET") {
+      const target = parsedUrl.searchParams.get("url");
+      if (!target) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Missing required query parameter: url" }));
+        return;
+      }
+      try {
+        const result = await inspectTlsChain(target, { warnDays });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(result, null, 2));
+      } catch (err) {
+        res.writeHead(502, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: err.message, url: target }));
+      }
+      return;
+    }
+
+    if (pathname === "/check" && req.method === "POST") {
       const report = await prober.checkOnce();
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(report, null, 2));
@@ -27,4 +66,4 @@ function createUptimeServer(options = {}) {
   return { prober, server };
 }
 
-module.exports = { createUptimeServer, UptimeProber };
+module.exports = { createUptimeServer, UptimeProber, inspectTlsChain, renderStatusHtml };
